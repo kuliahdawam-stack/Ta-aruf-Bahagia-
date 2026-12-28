@@ -1039,13 +1039,27 @@
         document.getElementById('content').classList.add('hidden');
       }
       const token = getToken();
-      // Panggilan independen dijalankan paralel, bukan berurutan.
-      const janjiDashboard = apiPromise('getDashboardData', token);
-      const janjiNama = apiPromise('getNamaSudahAbsen').catch(() => null);
-      const janjiOverview = token
-        ? apiPromise('getAttendanceOverview', token).catch(() => null)
-        : Promise.resolve(null);
-      Promise.all([janjiDashboard, janjiNama, janjiOverview])
+      // Admin: SATU request gabungan (dashboard + nama sudah absen +
+      // overview absensi). Backend lama belum punya fungsi ini -> gagal
+      // -> fallback otomatis ke 3 panggilan paralel lama.
+      // Peserta: 2 panggilan paralel seperti sebelumnya.
+      const janjiSemua = token
+        ? apiPromise('getDashboardAdmin', token)
+            .then(r => {
+              if (!r || r.error || !r.dashboard) throw new Error((r && r.error) || 'gabungan kosong');
+              return [r.dashboard, r.namaSudahAbsen || null, r.attendanceOverview || null];
+            })
+            .catch(() => Promise.all([
+              apiPromise('getDashboardData', token),
+              apiPromise('getNamaSudahAbsen').catch(() => null),
+              apiPromise('getAttendanceOverview', token).catch(() => null)
+            ]))
+        : Promise.all([
+            apiPromise('getDashboardData', token),
+            apiPromise('getNamaSudahAbsen').catch(() => null),
+            Promise.resolve(null)
+          ]);
+      janjiSemua
         .then(([res, namaRes, overviewRes]) => {
           badge.classList.add('hidden'); badge.classList.remove('flex');
           onLoaded(res, namaRes, overviewRes);
