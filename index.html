@@ -2591,35 +2591,141 @@
       }).recordAttendance(getToken(), { sessionId, qrOrRow: decodedText, metode: 'QR Code', statusRegistrasi: st.status });
     }
 
+    // Pesan error kamera bahasa Indonesia + langkah perbaikan.
+    function pesanErrorKamera(err) {
+      const nama = String((err && err.name) || '');
+      const msg = String((err && err.message) || err || '');
+      const gabung = nama + ' ' + msg;
+      if (/NotFoundError|DevicesNotFoundError|Requested device not found|device not found/i.test(gabung)) {
+        return 'Kamera tidak ditemukan di perangkat ini. Pastikan webcam terpasang dan tidak dimatikan, lalu coba lagi. Jika memakai komputer tanpa kamera, buka website ini dari HP untuk scan QR, atau gunakan Upload QR / Absen Manual.';
+      }
+      if (/NotAllowedError|PermissionDeniedError|Permission denied/i.test(gabung)) {
+        return 'Izin kamera ditolak. Klik ikon gembok/kamera di sebelah alamat website, atur izin Kamera menjadi Izinkan, muat ulang halaman, lalu klik Mulai lagi.';
+      }
+      if (/NotReadableError|TrackStartError|Could not start video source/i.test(gabung)) {
+        return 'Kamera tidak bisa dibuka karena sedang dipakai aplikasi lain atau bermasalah. Tutup aplikasi yang memakai kamera (mis. Zoom/Meet/kamera bawaan), lalu klik Mulai lagi. Jika tetap gagal, gunakan HP, Upload QR, atau Absen Manual.';
+      }
+      if (/OverconstrainedError|ConstraintNotSatisfiedError/i.test(gabung)) {
+        return 'Kamera yang dipilih tidak tersedia. Pilih "Otomatis (deteksi kamera)" lalu klik Mulai lagi, atau gunakan HP / Upload QR / Absen Manual.';
+      }
+      if (/SecurityError|secure context|HTTPS/i.test(gabung)) {
+        return 'Kamera hanya bisa dibuka dari alamat aman (HTTPS). Buka website versi GitHub Pages-nya, atau gunakan Upload QR / Absen Manual.';
+      }
+      if (/AbortError/i.test(gabung)) {
+        return 'Pembukaan kamera terhenti. Klik Mulai lagi; jika berulang, muat ulang halaman atau gunakan HP / Upload QR / Absen Manual.';
+      }
+      return 'Kamera gagal dibuka: ' + msg + '. Coba muat ulang halaman, periksa izin kamera situs ini, atau gunakan HP / Upload QR / Absen Manual.';
+    }
+
+    // Urutan percobaan constraint: spesifik dulu, makin longgar terakhir.
+    // {} berarti video apa pun yang tersedia (setara video:true di html5-qrcode).
+    function daftarConstraintKamera(pilihanId, devices) {
+      const list = [];
+      const tambah = c => {
+        const kunci = JSON.stringify(c);
+        if (!list.some(x => JSON.stringify(x) === kunci)) list.push(c);
+      };
+      const daftar = Array.isArray(devices) ? devices : [];
+      if (pilihanId) {
+        tambah(pilihanId);
+        tambah({ facingMode: 'environment' });
+        tambah({});
+      } else {
+        tambah({ facingMode: { ideal: 'environment' } });
+        const backCam = daftar.find(d => /back|rear|environment|belakang/i.test((d && d.label) || ''));
+        if (backCam && backCam.id) tambah(backCam.id);
+        if (daftar[0] && daftar[0].id) tambah(daftar[0].id);
+        tambah({});
+      }
+      return list;
+    }
+
+    let qrStarting = false;
+
     async function startQrScanner() {
       const fb = document.getElementById('absenFeedback');
-      if (qrScanner || !window.Html5Qrcode) return;
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      if (qrScanner || qrStarting) return;
+      if (!window.Html5Qrcode) {
         fb.className = 'text-xs font-semibold text-amber-700';
-        fb.textContent = 'Browser/iframe tidak mendukung akses kamera langsung. Gunakan Upload QR atau Absen Manual.';
+        fb.textContent = 'Pustaka pemindai QR belum termuat. Muat ulang halaman, atau gunakan Upload QR / Absen Manual.';
         return;
       }
-      qrScanner = new Html5Qrcode('qrReader');
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        fb.className = 'text-xs font-semibold text-amber-700';
+        fb.textContent = 'Browser ini tidak mendukung akses kamera langsung. Gunakan browser terbaru lewat alamat HTTPS, atau Upload QR / Absen Manual.';
+        return;
+      }
+      qrStarting = true;
+      fb.className = 'text-xs font-semibold text-blue-600';
+      fb.textContent = 'Meminta izin kamera...';
       try {
-        const devices = await Html5Qrcode.getCameras();
+        // 1) Minta izin dulu dengan constraint paling sederhana.
+        //    Tanpa ini, enumerasi kamera sering kosong/berlabel kosong dan
+        //    start dengan deviceId basi gagal "Requested device not found".
+        const streamIzin = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        streamIzin.getTracks().forEach(t => t.stop());
+
+        // 2) Enumerasi kamera setelah izin, isi dropdown pilihan sebenarnya.
+        let devices = [];
+        try {
+          if (navigator.mediaDevices.enumerateDevices) {
+            const semua = await navigator.mediaDevices.enumerateDevices();
+            devices = semua.filter(d => d.kind === 'videoinput').map(d => ({ id: d.deviceId, label: d.label }));
+          }
+        } catch (e) { devices = []; }
+        if (!devices.length && Html5Qrcode.getCameras) {
+          try { devices = (await Html5Qrcode.getCameras()) || []; } catch (e) { devices = []; }
+        }
         const sel = document.getElementById('qrCameraSelect');
-        if (devices && devices.length) sel.innerHTML = devices.map(d => `<option value="${esc(d.id)}">${esc(d.label || 'Kamera')}</option>`).join('');
-        const backCam = devices && devices.find(d => /back|rear|environment/i.test(d.label || ''));
-        const target = sel.value || (backCam ? backCam.id : (devices && devices[0] ? devices[0].id : { facingMode: 'environment' }));
-        await qrScanner.start(target, { fps: 10, qrbox: 190 }, decodedText => { stopQrScanner(); handleDecodedQr(decodedText); });
-        fb.className = 'text-xs font-semibold text-emerald-700'; fb.textContent = 'Kamera aktif. Arahkan ke QR Code peserta.';
+        const pilihanSebelumnya = sel.value;
+        sel.innerHTML = '<option value="">Otomatis (deteksi kamera)</option>' +
+          devices.map((d, i) => `<option value="${esc(d.id)}">${esc(d.label || ('Kamera ' + (i + 1)))}</option>`).join('');
+        if (pilihanSebelumnya && devices.some(d => d.id === pilihanSebelumnya)) sel.value = pilihanSebelumnya;
+
+        // 3) Start dengan fallback constraint makin longgar sebelum menyerah.
+        const attempts = daftarConstraintKamera(sel.value, devices);
+        let lastErr = null;
+        for (const target of attempts) {
+          const scanner = new Html5Qrcode('qrReader');
+          try {
+            await scanner.start(target, { fps: 10, qrbox: 190 }, decodedText => { stopQrScanner(); handleDecodedQr(decodedText); });
+            qrScanner = scanner;
+            fb.className = 'text-xs font-semibold text-emerald-700';
+            fb.textContent = 'Kamera aktif. Arahkan ke QR Code peserta.';
+            return;
+          } catch (err) {
+            lastErr = err;
+            try { await scanner.stop(); } catch (e) {}
+            try { scanner.clear(); } catch (e) {}
+            const reader = document.getElementById('qrReader');
+            if (reader) reader.innerHTML = '';
+          }
+        }
+        throw lastErr || new Error('Kamera tidak dapat dimulai.');
       } catch (err) {
         qrScanner = null;
-        const msg = String(err && err.message ? err.message : err);
         fb.className = 'text-xs font-semibold text-rose-600';
-        fb.textContent = msg.includes('NotFoundError') ? 'Perangkat kamera tidak ditemukan. Gunakan Upload QR atau Absen Manual.' : 'Kamera gagal dibuka: ' + msg;
+        fb.textContent = pesanErrorKamera(err);
+      } finally {
+        qrStarting = false;
       }
     }
 
     async function stopQrScanner() {
-      if (!qrScanner) return;
-      try { await qrScanner.stop(); qrScanner.clear(); } catch (e) {}
+      const scanner = qrScanner;
       qrScanner = null;
+      if (scanner) {
+        try { await scanner.stop(); } catch (e) {}
+        try { scanner.clear(); } catch (e) {}
+      }
+      // Pengaman: hentikan stream video yang mungkin tertinggal agar Mulai lagi bersih.
+      const reader = document.getElementById('qrReader');
+      if (reader) {
+        reader.querySelectorAll('video').forEach(v => {
+          if (v.srcObject) { v.srcObject.getTracks().forEach(t => t.stop()); v.srcObject = null; }
+        });
+        reader.innerHTML = '';
+      }
     }
 
     async function scanQrFromFile(e) {
