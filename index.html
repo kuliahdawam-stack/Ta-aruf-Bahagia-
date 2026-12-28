@@ -516,7 +516,7 @@
         <div class="overflow-x-auto">
           <table class="w-full text-left text-xs">
             <thead class="bg-slate-50 text-slate-500 uppercase border-b border-slate-200">
-              <tr><th class="p-3">Waktu</th><th class="p-3">Sesi</th><th class="p-3">Kode</th><th class="p-3">Nama</th><th class="p-3">L/P</th><th class="p-3">Daerah</th><th class="p-3">Desa</th><th class="p-3">Status</th><th class="p-3">Metode</th><th class="p-3">Admin</th></tr>
+              <tr><th class="p-3">Waktu</th><th class="p-3">Sesi</th><th class="p-3">Kode</th><th class="p-3">Nama</th><th class="p-3">L/P</th><th class="p-3">Daerah</th><th class="p-3">Desa</th><th class="p-3">Status</th><th class="p-3">Metode</th><th class="p-3">Admin</th><th class="p-3">Aksi</th></tr>
             </thead>
             <tbody id="absenLogBody" class="divide-y divide-slate-100"></tbody>
           </table>
@@ -613,6 +613,32 @@
     </section>
   </main>
 
+
+  <div id="editAbsenModal" class="fixed inset-0 bg-slate-900/60 z-50 hidden items-center justify-center p-4" onclick="if(event.target===this) closeEditAbsenModal()">
+    <div class="bg-white rounded-2xl max-w-sm w-full shadow-2xl overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <h3 class="font-bold text-base text-slate-900"><i class="fa-solid fa-pen text-amber-600 mr-2"></i>Edit Catatan Absen</h3>
+        <button onclick="closeEditAbsenModal()" class="text-slate-400 hover:text-slate-700 text-lg"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="p-5 space-y-3 text-sm">
+        <p id="editAbsenInfo" class="text-xs text-slate-600"></p>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Status Registrasi Ulang</label>
+          <select id="editAbsenStatus" class="w-full border border-slate-200 rounded-xl px-3 py-2 bg-white text-xs font-semibold"><option value="">(kosong)</option><option value="Janda/Duda">Janda/Duda</option><option value="Perjaka/Perawan">Perjaka/Perawan</option></select>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Metode</label>
+          <select id="editAbsenMetode" class="w-full border border-slate-200 rounded-xl px-3 py-2 bg-white text-xs font-semibold"><option value="Manual">Manual</option><option value="QR Code">QR Code</option><option value="Mandiri Peserta">Mandiri Peserta</option></select>
+        </div>
+        <p class="text-[11px] text-slate-500">Nama, sesi, dan waktu tidak diubah agar riwayat tetap konsisten. Salah peserta/sesi: hapus catatan ini lalu absenkan ulang yang benar.</p>
+        <div id="editAbsenFeedback" class="text-xs font-medium text-slate-600"></div>
+        <div class="flex gap-2">
+          <button id="btnSimpanEditAbsen" onclick="simpanEditAbsen()" class="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold">Simpan</button>
+          <button onclick="closeEditAbsenModal()" class="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold">Batal</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <div id="kartuAbsenModal" class="fixed inset-0 bg-slate-900/60 z-[100] hidden items-center justify-center p-4" onclick="if(event.target===this) closeKartuAbsenModal()">
     <div class="bg-white rounded-2xl max-w-sm w-full shadow-2xl overflow-hidden">
@@ -940,6 +966,8 @@
     let charts = {};
     let qrScanner = null;
     let attendanceCache = { sessions: [], records: [], participants: [] };
+    let absenTampilRecords = [];
+    let editAbsenRecord = null;
     let activeAdminTab = 'dashboard';
     let urutNama = '';
     let sudahAbsenRecords = [];
@@ -2502,9 +2530,10 @@
       const info = document.getElementById('absenFilterInfo');
       if (info) info.textContent = rows.length + ' dari ' + records.length + ' catatan';
       renderGrafikAbsenAdmin(rows);
+      absenTampilRecords = rows;
       document.getElementById('absenLogBody').innerHTML = rows.length
-        ? rows.map(r => `<tr><td class="p-3 whitespace-nowrap">${esc(r.timestamp)}</td><td class="p-3">${esc(r.namaSesi)}</td><td class="p-3 font-mono">${esc(r.kodePeserta)}</td><td class="p-3 font-semibold">${esc(r.namaPeserta)}</td><td class="p-3">${esc(r.jenisKelamin === 'Laki-Laki' ? 'L' : r.jenisKelamin === 'Perempuan' ? 'P' : (r.jenisKelamin || '-'))}</td><td class="p-3">${esc(r.asalDaerah)}</td><td class="p-3">${esc(r.asalDesa || '-')}</td><td class="p-3">${esc(r.statusRegistrasi || '-')}</td><td class="p-3"><span class="px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-semibold">${esc(r.metode)}</span></td><td class="p-3">${esc(r.admin)}</td></tr>`).join('')
-        : `<tr><td colspan="10" class="p-6 text-center text-slate-400">${records.length ? 'Tidak ada catatan absensi sesuai filter.' : 'Belum ada kehadiran tercatat.'}</td></tr>`;
+        ? rows.map((r, idx) => `<tr><td class="p-3 whitespace-nowrap">${esc(r.timestamp)}</td><td class="p-3">${esc(r.namaSesi)}</td><td class="p-3 font-mono">${esc(r.kodePeserta)}</td><td class="p-3 font-semibold">${esc(r.namaPeserta)}</td><td class="p-3">${esc(r.jenisKelamin === 'Laki-Laki' ? 'L' : r.jenisKelamin === 'Perempuan' ? 'P' : (r.jenisKelamin || '-'))}</td><td class="p-3">${esc(r.asalDaerah)}</td><td class="p-3">${esc(r.asalDesa || '-')}</td><td class="p-3">${esc(r.statusRegistrasi || '-')}</td><td class="p-3"><span class="px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-semibold">${esc(r.metode)}</span></td><td class="p-3">${esc(r.admin)}</td><td class="p-3 whitespace-nowrap"><button type="button" data-absen-idx="${idx}" onclick="openEditAbsen(this)" class="px-2 py-1 rounded-lg bg-amber-100 text-amber-900 font-semibold">Edit</button> <button type="button" data-absen-idx="${idx}" onclick="confirmDeleteAbsen(this)" class="px-2 py-1 rounded-lg bg-rose-100 text-rose-800 font-semibold">Hapus</button></td></tr>`).join('')
+        : `<tr><td colspan="11" class="p-6 text-center text-slate-400">${records.length ? 'Tidak ada catatan absensi sesuai filter.' : 'Belum ada kehadiran tercatat.'}</td></tr>`;
       if (typeof charts !== 'undefined' && charts.absen) {
         const bySesi = {};
         rows.forEach(r => { bySesi[r.namaSesi] = (bySesi[r.namaSesi] || 0) + 1; });
@@ -2519,6 +2548,73 @@
       const q = document.getElementById('fAbsenNama'); if (q) q.value = '';
       fillAbsenDesaOptions();
       applyAbsenFilters();
+    }
+
+    // Edit/hapus catatan absen salah input. Catatan diambil dari index hasil
+    // filter (nama tidak disisipkan ke onclick, aman untuk nama berapostrof);
+    // backend mencocokkan timestamp+sesi+nama+kode persis sebelum mengubah.
+    function identitasCatatanAbsen(r) {
+      return { timestamp: r.timestamp, sessionId: r.sessionId, namaPeserta: r.namaPeserta, kodePeserta: r.kodePeserta };
+    }
+    function refreshSetelahUbahAbsen() { loadAttendance(); loadData(); }
+    function confirmDeleteAbsen(btn) {
+      const r = absenTampilRecords[Number(btn.dataset.absenIdx)];
+      if (!r) return;
+      if (!confirm(`Hapus catatan absen ini?\n\nNama: ${r.namaPeserta}\nSesi: ${r.namaSesi}\nWaktu: ${r.timestamp}\n\nPenghapusan permanen. Peserta bisa absen ulang di sesi itu.`)) return;
+      const teksAwal = btn.textContent;
+      btn.disabled = true; btn.textContent = 'Menghapus...';
+      google.script.run
+        .withSuccessHandler(res => {
+          btn.disabled = false; btn.textContent = teksAwal;
+          if (!res || res.error) { alert((res && res.error) || 'Gagal menghapus catatan absen.'); return; }
+          alert(res.message || 'Catatan absen dihapus.');
+          refreshSetelahUbahAbsen();
+        })
+        .withFailureHandler(err => {
+          btn.disabled = false; btn.textContent = teksAwal;
+          alert('Gagal menghapus catatan absen: ' + (err && err.message ? err.message : err));
+        })
+        .deleteAttendanceRecord(getToken(), identitasCatatanAbsen(r));
+    }
+    function openEditAbsen(btn) {
+      const r = absenTampilRecords[Number(btn.dataset.absenIdx)];
+      if (!r) return;
+      editAbsenRecord = r;
+      document.getElementById('editAbsenInfo').textContent = `${r.namaPeserta} • ${r.namaSesi} • ${r.timestamp}`;
+      document.getElementById('editAbsenStatus').value = normalisasiStatusPeserta(r.statusRegistrasi);
+      const metodeSel = document.getElementById('editAbsenMetode');
+      metodeSel.value = ['Manual', 'QR Code', 'Mandiri Peserta'].includes(r.metode) ? r.metode : 'Manual';
+      document.getElementById('editAbsenFeedback').textContent = '';
+      const m = document.getElementById('editAbsenModal'); m.classList.remove('hidden'); m.classList.add('flex');
+    }
+    function closeEditAbsenModal() {
+      const m = document.getElementById('editAbsenModal'); m.classList.add('hidden'); m.classList.remove('flex');
+      editAbsenRecord = null;
+    }
+    function simpanEditAbsen() {
+      const r = editAbsenRecord;
+      if (!r) return;
+      const btn = document.getElementById('btnSimpanEditAbsen');
+      const fb = document.getElementById('editAbsenFeedback');
+      btn.disabled = true; btn.textContent = 'Menyimpan...';
+      const selesai = () => { btn.disabled = false; btn.textContent = 'Simpan'; };
+      google.script.run
+        .withSuccessHandler(res => {
+          selesai();
+          if (!res || res.error) { fb.className = 'text-xs font-semibold text-rose-600'; fb.textContent = (res && res.error) || 'Gagal menyimpan.'; return; }
+          closeEditAbsenModal();
+          alert(res.message || 'Catatan absen diperbarui.');
+          refreshSetelahUbahAbsen();
+        })
+        .withFailureHandler(err => {
+          selesai();
+          fb.className = 'text-xs font-semibold text-rose-600';
+          fb.textContent = 'Gagal menyimpan: ' + (err && err.message ? err.message : err);
+        })
+        .updateAttendanceRecord(getToken(), identitasCatatanAbsen(r), {
+          statusRegistrasi: document.getElementById('editAbsenStatus').value,
+          metode: document.getElementById('editAbsenMetode').value
+        });
     }
 
     function editSesi(sessionId) {
