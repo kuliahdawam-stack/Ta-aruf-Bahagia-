@@ -390,6 +390,13 @@
     <section id="adminTableSection" class="card overflow-hidden hidden">
       <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between flex-wrap gap-2">
         <h2 class="text-sm font-bold text-slate-800 flex items-center gap-2"><i class="fa-solid fa-table text-blue-600"></i> Data Lengkap Peserta (<span id="tableCount">0</span>) <span id="belumKonfirmasiInfo" class="hidden px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[11px] font-extrabold"></span></h2>
+        <label class="flex items-center gap-2 text-xs font-semibold text-slate-500">Tampilkan
+          <select id="perHalamanPeserta" onchange="gantiPerHalamanPeserta(this.value)" class="text-sm border border-slate-200 rounded-xl px-2.5 py-1.5 bg-white text-slate-700">
+            <option value="10" selected>10 data</option>
+            <option value="30">30 data</option>
+            <option value="50">50 data</option>
+          </select>
+        </label>
       </div>
       <div class="overflow-x-auto">
         <table class="w-full text-left text-sm">
@@ -398,6 +405,13 @@
           </thead>
           <tbody id="tableBody" class="divide-y divide-slate-100"></tbody>
         </table>
+      </div>
+      <div class="px-5 py-3.5 border-t border-slate-100 flex items-center justify-between flex-wrap gap-2">
+        <span id="infoHalamanPeserta" class="text-xs font-semibold text-slate-500">Halaman 1 dari 1</span>
+        <div class="flex items-center gap-2">
+          <button type="button" id="btnHalamanSebelum" onclick="gantiHalamanPeserta(-1)" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-blue-600 hover:text-white text-xs font-bold transition disabled:opacity-40 disabled:pointer-events-none">‹ Sebelumnya</button>
+          <button type="button" id="btnHalamanBerikut" onclick="gantiHalamanPeserta(1)" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-blue-600 hover:text-white text-xs font-bold transition disabled:opacity-40 disabled:pointer-events-none">Berikutnya ›</button>
+        </div>
       </div>
     </section>
 
@@ -970,6 +984,8 @@
     let editAbsenRecord = null;
     let activeAdminTab = 'dashboard';
     let urutNama = '';
+    let halamanPeserta = 1;
+    let perHalamanPeserta = 10;
     let sudahAbsenRecords = [];
     let sudahAbsenTampilNames = [];
     let selfAbsenMatches = [];
@@ -1060,7 +1076,7 @@
       pernahMuat = true;
       renderUrutNama();
       if (namaRes) tampilNamaSudahAbsen(namaRes); else loadNamaSudahAbsen();
-      applyFilters();
+      applyFilters(false);
     }
 
     function applyRoleUI(adminUser) {
@@ -1279,7 +1295,8 @@
       return ts >= batasAwal && ts < batasAkhir;
     }
 
-    function applyFilters() {
+    function applyFilters(resetHalaman = true) {
+      if (resetHalaman) halamanPeserta = 1;
       const daerah = document.getElementById('fDaerah').value;
       const gender = document.getElementById('fGender').value;
       const kesiapan = role === 'admin' ? document.getElementById('fKesiapan').value : 'ALL';
@@ -1437,6 +1454,31 @@
       }
     }
 
+    function inisialNama(nama) {
+      const kata = String(nama || '').trim().split(/\s+/).filter(Boolean);
+      if (!kata.length) return '?';
+      return (kata[0][0] + (kata.length > 1 ? kata[kata.length - 1][0] : '')).toUpperCase();
+    }
+    function fotoProfilHtml(d) {
+      const inisial = `<span class="foto-placeholder w-10 h-10 shrink-0 rounded-full bg-blue-100 text-blue-700 text-xs font-extrabold items-center justify-center" style="display:none">${esc(inisialNama(d.namaLengkap))}</span>`;
+      const id = (typeof driveIdDariUrl === 'function') ? (driveIdDariUrl(d.fotoUrl) || driveIdDariUrl(d.directFotoUrl)) : '';
+      if (!id || d.mediaKind === 'pdf' || d.mediaKind === 'folder') {
+        return `<span class="w-10 h-10 shrink-0 rounded-full bg-blue-100 text-blue-700 text-xs font-extrabold flex items-center justify-center">${esc(inisialNama(d.namaLengkap))}</span>`;
+      }
+      const kecil = `https://drive.google.com/thumbnail?id=${id}&sz=w100`;
+      const cadangan = `https://lh3.googleusercontent.com/d/${id}=w100`;
+      return `<span class="relative w-10 h-10 shrink-0 inline-flex"><img src="${esc(kecil)}" data-fb="${esc(cadangan)}" data-fb2="" loading="lazy" alt="" title="Klik untuk memperbesar foto" onclick="bukaFotoBesar(${Number(d.rowNumber)})" onerror="fotoGagalMuat(this)" class="w-10 h-10 rounded-full object-cover border border-slate-200 cursor-zoom-in bg-slate-100" />${inisial}</span>`;
+    }
+    function gantiPerHalamanPeserta(nilai) {
+      perHalamanPeserta = [10, 30, 50].includes(Number(nilai)) ? Number(nilai) : 10;
+      halamanPeserta = 1;
+      renderAdminTable(filteredAdminRows);
+    }
+    function gantiHalamanPeserta(arah) {
+      const totalHalaman = Math.max(1, Math.ceil(filteredAdminRows.length / perHalamanPeserta));
+      halamanPeserta = Math.min(totalHalaman, Math.max(1, halamanPeserta + arah));
+      renderAdminTable(filteredAdminRows);
+    }
     function renderAdminTable(data) {
       document.getElementById('tableCount').textContent = data.length;
       const belumKonf = adminRows.filter(d => d.belumDikonfirmasi).length;
@@ -1446,17 +1488,29 @@
         infoKonf.classList.toggle('hidden', !(role === 'admin' && belumKonf > 0));
       }
       const tbody = document.getElementById('tableBody');
+      const totalHalaman = Math.max(1, Math.ceil(data.length / perHalamanPeserta));
+      halamanPeserta = Math.min(totalHalaman, Math.max(1, halamanPeserta));
+      const awal = (halamanPeserta - 1) * perHalamanPeserta;
+      const tampil = data.slice(awal, awal + perHalamanPeserta);
+      const infoHal = document.getElementById('infoHalamanPeserta');
+      if (infoHal) infoHal.textContent = data.length
+        ? `Halaman ${halamanPeserta} dari ${totalHalaman} • menampilkan ${awal + 1}–${awal + tampil.length} dari ${data.length} data`
+        : 'Halaman 1 dari 1 • menampilkan 0 dari 0 data';
+      const btnSebelum = document.getElementById('btnHalamanSebelum');
+      const btnBerikut = document.getElementById('btnHalamanBerikut');
+      if (btnSebelum) btnSebelum.disabled = halamanPeserta <= 1;
+      if (btnBerikut) btnBerikut.disabled = halamanPeserta >= totalHalaman;
       if (!data.length) { tbody.innerHTML = `<tr><td colspan="9" class="p-8 text-center text-slate-400">Tidak ada data sesuai filter.</td></tr>`; return; }
-      tbody.innerHTML = data.map((d, idx) => {
+      tbody.innerHTML = tampil.map((d, idx) => {
         const badge = d.jenisKelamin === 'Laki-Laki' ? `<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700">L</span>` : `<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-700">P</span>`;
         const waNum = d.noHp.replace(/\D/g, '').replace(/^0/, '62');
         const labelBaru = d.belumDikonfirmasi ? ` <span class="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-extrabold align-middle">BARU</span>` : '';
         const wa = waNum ? `<a href="https://wa.me/${waNum}" target="_blank" class="text-emerald-600 hover:underline font-medium">${esc(d.noHp)}</a>` : esc(d.noHp);
         return `
           <tr class="hover:bg-blue-50/40">
-            <td class="p-3.5 text-center text-slate-500 font-semibold">${idx + 1}</td>
+            <td class="p-3.5 text-center text-slate-500 font-semibold">${awal + idx + 1}</td>
             <td class="p-3.5 text-center font-bold text-slate-800">${esc(String(d.kodeUnik || '-').padStart(3, '0'))}</td>
-            <td class="p-3.5"><div class="font-semibold text-slate-900">${esc(d.namaLengkap)}${labelBaru}</div><div class="text-xs text-slate-400">${esc(d.namaPanggilan)}</div></td>
+            <td class="p-3.5"><div class="flex items-center gap-3">${fotoProfilHtml(d)}<div class="min-w-0"><div class="font-semibold text-slate-900">${esc(d.namaLengkap)}${labelBaru}</div><div class="text-xs text-slate-400">${esc(d.namaPanggilan)}</div></div></div></td>
             <td class="p-3.5">${badge}</td>
             <td class="p-3.5 text-slate-600">${d.umur !== null ? d.umur + ' thn' : esc(d.tglLahirRaw)}</td>
             <td class="p-3.5"><div class="font-medium text-slate-700">${esc(d.asalDaerah)}</div><div class="text-xs text-slate-400">${esc(d.asalDesa)} • ${esc(d.asalKelompok)}</div></td>
