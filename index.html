@@ -253,9 +253,23 @@
     </div>
   </header>
 
-  <div id="loading" class="flex flex-col items-center justify-center py-28">
-    <div class="loader mb-4"></div>
-    <p class="text-slate-600 font-medium">Memuat dashboard...</p>
+  <div id="refreshBadge" class="hidden fixed bottom-4 right-4 z-50 bg-slate-900/90 text-white text-xs font-semibold px-3.5 py-2 rounded-full shadow-lg items-center gap-2">
+    <span class="loader" style="width:14px;height:14px;border-width:2px"></span> Memperbarui data...
+  </div>
+
+  <div id="loading" class="max-w-7xl mx-auto px-4 sm:px-6 py-8">
+    <div class="flex items-center gap-3 mb-6">
+      <div class="loader"></div>
+      <p class="text-slate-600 font-medium">Memuat dashboard...</p>
+    </div>
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 animate-pulse" aria-hidden="true">
+      <div class="h-28 bg-slate-200/80 rounded-2xl"></div>
+      <div class="h-28 bg-slate-200/80 rounded-2xl"></div>
+      <div class="h-28 bg-slate-200/80 rounded-2xl"></div>
+      <div class="h-28 bg-slate-200/80 rounded-2xl"></div>
+    </div>
+    <div class="h-64 bg-slate-200/70 rounded-2xl mt-4 animate-pulse" aria-hidden="true"></div>
+    <div class="h-40 bg-slate-200/60 rounded-2xl mt-4 animate-pulse" aria-hidden="true"></div>
   </div>
 
   <main id="content" class="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6 hidden">
@@ -964,16 +978,42 @@
     function getToken() { return sessionStorage.getItem(TOKEN_KEY) || ''; }
     function setToken(t) { t ? sessionStorage.setItem(TOKEN_KEY, t) : sessionStorage.removeItem(TOKEN_KEY); }
 
-    function loadData() {
-      document.getElementById('loading').classList.remove('hidden');
-      document.getElementById('content').classList.add('hidden');
-      google.script.run
-        .withSuccessHandler(onLoaded)
-        .withFailureHandler(err => { document.getElementById('loading').innerHTML = `<p class="text-rose-600 font-semibold">Error: ${esc(err.message)}</p>`; })
-        .getDashboardData(getToken());
+    let pernahMuat = false;
+    function apiPromise(namaFungsi, ...args) {
+      return new Promise((resolve, reject) => {
+        google.script.run.withSuccessHandler(resolve).withFailureHandler(reject)[namaFungsi](...args);
+      });
     }
 
-    function onLoaded(res) {
+    function loadData() {
+      // Refresh: data lama tetap tampil, cukup badge "Memperbarui data...".
+      // Muat pertama: skeleton loading.
+      const badge = document.getElementById('refreshBadge');
+      if (pernahMuat) { badge.classList.remove('hidden'); badge.classList.add('flex'); }
+      else {
+        document.getElementById('loading').classList.remove('hidden');
+        document.getElementById('content').classList.add('hidden');
+      }
+      const token = getToken();
+      // Panggilan independen dijalankan paralel, bukan berurutan.
+      const janjiDashboard = apiPromise('getDashboardData', token);
+      const janjiNama = apiPromise('getNamaSudahAbsen').catch(() => null);
+      const janjiOverview = token
+        ? apiPromise('getAttendanceOverview', token).catch(() => null)
+        : Promise.resolve(null);
+      Promise.all([janjiDashboard, janjiNama, janjiOverview])
+        .then(([res, namaRes, overviewRes]) => {
+          badge.classList.add('hidden'); badge.classList.remove('flex');
+          onLoaded(res, namaRes, overviewRes);
+        })
+        .catch(err => {
+          badge.classList.add('hidden'); badge.classList.remove('flex');
+          if (pernahMuat) { alert('Gagal memperbarui data: ' + err.message); return; }
+          document.getElementById('loading').innerHTML = `<p class="text-rose-600 font-semibold">Error: ${esc(err.message)}</p>`;
+        });
+    }
+
+    function onLoaded(res, namaRes, overviewRes) {
       if (res.error) { document.getElementById('loading').innerHTML = `<p class="text-rose-600 font-semibold">${esc(res.error)}</p>`; return; }
       if (getToken() && res.role !== 'admin') setToken('');
 
@@ -986,15 +1026,12 @@
       document.getElementById('metaInfo').textContent = `Sheet: ${res.sheetName} • Update: ${res.lastUpdated}`;
 
       populateFilters();
-      if (role === 'admin') {
-        google.script.run.withSuccessHandler(absRes => {
-          if (absRes && !absRes.error) attendanceCache = absRes;
-        }).getAttendanceOverview(getToken());
-      }
+      if (role === 'admin' && overviewRes && !overviewRes.error) attendanceCache = overviewRes;
       document.getElementById('loading').classList.add('hidden');
       document.getElementById('content').classList.remove('hidden');
+      pernahMuat = true;
       renderUrutNama();
-      loadNamaSudahAbsen();
+      if (namaRes) tampilNamaSudahAbsen(namaRes); else loadNamaSudahAbsen();
       applyFilters();
     }
 
@@ -1136,14 +1173,16 @@
       applyFilters();
     }
 
+    function tampilNamaSudahAbsen(res) {
+      sudahAbsenRecords = (res && !res.error) ? (res.records || (res.nama || []).map(n => ({ nama: n, sesi: '' }))) : [];
+      populateSudahAbsenSesi();
+      renderNamaSudahAbsen();
+    }
+
     function loadNamaSudahAbsen() {
       google.script.run
-        .withSuccessHandler(res => {
-          sudahAbsenRecords = (res && !res.error) ? (res.records || (res.nama || []).map(n => ({ nama: n, sesi: '' }))) : [];
-          populateSudahAbsenSesi();
-          renderNamaSudahAbsen();
-        })
-        .withFailureHandler(() => { sudahAbsenRecords = []; populateSudahAbsenSesi(); renderNamaSudahAbsen(); })
+        .withSuccessHandler(tampilNamaSudahAbsen)
+        .withFailureHandler(() => tampilNamaSudahAbsen(null))
         .getNamaSudahAbsen();
     }
 
