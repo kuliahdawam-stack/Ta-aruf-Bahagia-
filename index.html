@@ -504,6 +504,34 @@
         </div>
       </div>
 
+
+      <div class="card overflow-hidden">
+        <div class="px-5 py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-sm font-bold text-slate-800 flex items-center gap-2"><i class="fa-solid fa-user-clock text-amber-600"></i> <span id="belumAbsenJudul">Belum Registrasi Ulang / Belum Absen</span> <span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[11px] font-extrabold">Khusus Admin</span></h3>
+          <button type="button" onclick="unduhBelumAbsenCSV()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold flex items-center gap-1.5"><i class="fa-solid fa-file-csv"></i> Unduh CSV yang Belum</button>
+        </div>
+        <div class="px-5 py-3 border-b border-slate-100 bg-amber-50/50">
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="belumAbsenSesi" onchange="renderBelumAbsen()" class="text-xs border border-slate-200 rounded-xl px-2 py-2 bg-white font-semibold"></select>
+            <div class="relative">
+              <button type="button" id="belumAbsenDaerahBtn" onclick="toggleBelumAbsenDaerahPanel(event)" class="text-xs border border-slate-200 rounded-xl px-3 py-2 bg-white font-semibold flex items-center gap-1.5"><span id="belumAbsenDaerahLabel">Semua Daerah</span><i class="fa-solid fa-chevron-down text-[10px] text-slate-400"></i></button>
+              <div id="belumAbsenDaerahPanel" class="hidden absolute left-0 top-full mt-1 z-30 w-56 max-h-64 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-lg p-2">
+                <div class="flex gap-1 pb-2 mb-1 border-b border-slate-100">
+                  <button type="button" onclick="pilihSemuaBelumAbsenDaerah()" class="flex-1 text-[11px] font-bold text-blue-600 hover:bg-blue-50 rounded-lg px-2 py-1.5">Semua Daerah</button>
+                  <button type="button" onclick="resetBelumAbsenDaerah()" class="flex-1 text-[11px] font-bold text-slate-500 hover:bg-slate-50 rounded-lg px-2 py-1.5">Reset</button>
+                </div>
+                <div id="belumAbsenDaerahList" class="space-y-0.5"></div>
+              </div>
+            </div>
+            <input id="belumAbsenSearch" oninput="renderBelumAbsen()" type="text" placeholder="Cari nama / kode unik yang belum..." class="text-xs border border-slate-200 rounded-xl px-3 py-2 bg-white min-w-44" />
+            <span id="belumAbsenInfo" class="text-xs font-semibold text-slate-600 ml-auto"></span>
+          </div>
+          <p class="text-[11px] text-slate-500 mt-2">Yang ditampilkan adalah peserta yang <strong>belum ada catatan absensinya di sesi terpilih</strong>, dikelompokkan per daerah. Klik ringkasan daerah untuk menyaring daftarnya.</p>
+          <div id="belumAbsenRingkasan" class="flex flex-wrap gap-1.5 mt-2"></div>
+        </div>
+        <div id="belumAbsenList" class="px-5 py-4 space-y-4 max-h-[32rem] overflow-y-auto text-sm text-slate-600">Memuat daftar yang belum absen...</div>
+      </div>
+
       <div class="card overflow-hidden">
         <div class="px-5 py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
           <h3 class="text-sm font-bold text-slate-800">Riwayat Absensi (<span id="absenCount">0</span>)</h3>
@@ -992,6 +1020,10 @@
     let absenTampilRecords = [];
     let absenDaerahTerpilih = new Set(); // kosong = Semua Daerah (multi-pilih)
     let editAbsenRecord = null;
+    let belumAbsenDaerahTerpilih = new Set(); // kosong = Semua Daerah
+    let belumAbsenDaerahOptionsCache = [];
+    let belumAbsenTampilSemua = new Set(); // daerah yang daftarnya dibuka penuh
+    let belumAbsenHasil = null;
     let activeAdminTab = 'dashboard';
     let urutNama = '';
     let halamanPeserta = 1;
@@ -2493,6 +2525,7 @@
 
       populateAbsenFilterOptions();
       applyAbsenFilters();
+      renderBelumAbsen();
     }
 
     function jenisSesiOfRecord(r) {
@@ -2539,6 +2572,9 @@
       const panel = document.getElementById('fAbsenDaerahPanel');
       const btn = document.getElementById('fAbsenDaerahBtn');
       if (panel && !panel.classList.contains('hidden') && !panel.contains(e.target) && btn && !btn.contains(e.target)) panel.classList.add('hidden');
+      const panel2 = document.getElementById('belumAbsenDaerahPanel');
+      const btn2 = document.getElementById('belumAbsenDaerahBtn');
+      if (panel2 && !panel2.classList.contains('hidden') && !panel2.contains(e.target) && btn2 && !btn2.contains(e.target)) panel2.classList.add('hidden');
     });
     function onAbsenDaerahCheck(cb) {
       const d = absenDaerahOptionsCache[Number(cb.dataset.daerahIdx)];
@@ -2737,6 +2773,178 @@
           statusRegistrasi: document.getElementById('editAbsenStatus').value,
           metode: document.getElementById('editAbsenMetode').value
         });
+    }
+
+
+    // === Belum Registrasi Ulang / Belum Absen per daerah (admin) ===
+    // Definisi: peserta yang BELUM ada catatan absensinya di sesi terpilih.
+    // Identitas catatan mengikuti logika backend: kode unik menang; bila
+    // catatan lama berkode TB-/tanpa kode, cocokkan nama persis, dan nama
+    // kembar dibedakan nomor baris peserta.
+    function normNamaBelumAbsen(v) { return String(v || '').trim().toLowerCase().replace(/\s+/g, ' '); }
+    function normKodeBelumAbsen(v) {
+      const m = String(v || '').trim().match(/^(?:PNKB-)?(\d{1,6})$/i);
+      return m ? String(parseInt(m[1], 10)) : '';
+    }
+    function catatanMilikPesertaFE(r, peserta, jumlahNamaSama) {
+      const kodeCatatan = normKodeBelumAbsen(r.kodePeserta);
+      const kodePeserta = normKodeBelumAbsen(peserta.kodeUnik);
+      if (kodeCatatan && kodePeserta) return kodeCatatan === kodePeserta;
+      if (normNamaBelumAbsen(r.namaPeserta) !== normNamaBelumAbsen(peserta.namaLengkap)) return false;
+      if ((jumlahNamaSama || 1) <= 1) return true;
+      return Number(r.rowPeserta) === Number(peserta.rowNumber);
+    }
+    function hitungBelumAbsen(pesertaList, records, sessionId) {
+      const catatanSesi = (records || []).filter(r => r.sessionId === sessionId);
+      const hitungNama = {};
+      (pesertaList || []).forEach(p => { const k = normNamaBelumAbsen(p.namaLengkap); hitungNama[k] = (hitungNama[k] || 0) + 1; });
+      const sudah = new Set();
+      (pesertaList || []).forEach((p, idx) => {
+        if (catatanSesi.some(r => catatanMilikPesertaFE(r, p, hitungNama[normNamaBelumAbsen(p.namaLengkap)]))) sudah.add(idx);
+      });
+      const perDaerah = {};
+      (pesertaList || []).forEach((p, idx) => {
+        const d = String(p.asalDaerah || '').trim() || 'Tanpa Daerah';
+        if (!perDaerah[d]) perDaerah[d] = { daerah: d, total: 0, sudah: 0, belum: [] };
+        perDaerah[d].total++;
+        if (sudah.has(idx)) perDaerah[d].sudah++;
+        else perDaerah[d].belum.push(p);
+      });
+      const daerahList = Object.values(perDaerah).sort((a, b) => b.belum.length - a.belum.length || a.daerah.localeCompare(b.daerah, 'id'));
+      daerahList.forEach(g => g.belum.sort((a, b) => String(a.namaLengkap).localeCompare(String(b.namaLengkap), 'id')));
+      return {
+        daerahList,
+        totalPeserta: (pesertaList || []).length,
+        totalSudah: sudah.size,
+        totalBelum: (pesertaList || []).length - sudah.size
+      };
+    }
+    function sesiDefaultBelumAbsen(sessions) {
+      const list = sessions || [];
+      const reg = list.filter(s => labelJenisSesi(s) === 'Registrasi Ulang');
+      const regAktif = reg.find(s => s.status === 'Aktif');
+      if (regAktif) return regAktif.sessionId;
+      if (reg.length) return reg[0].sessionId; // sessions urut terbaru dulu
+      const aktif = list.find(s => s.status === 'Aktif');
+      return aktif ? aktif.sessionId : (list[0] ? list[0].sessionId : '');
+    }
+    function renderBelumAbsenDaerahOptions(daerahs) {
+      belumAbsenDaerahTerpilih = new Set([...belumAbsenDaerahTerpilih].filter(d => daerahs.includes(d)));
+      belumAbsenDaerahOptionsCache = daerahs;
+      const list = document.getElementById('belumAbsenDaerahList');
+      if (list) list.innerHTML = daerahs.length
+        ? daerahs.map((d, i) => `<label class="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 cursor-pointer text-xs font-semibold text-slate-700"><input type="checkbox" data-belum-daerah-idx="${i}" onchange="onBelumAbsenDaerahCheck(this)" ${belumAbsenDaerahTerpilih.has(d) ? 'checked' : ''} class="rounded border-slate-300" /><span>${esc(d)}</span></label>`).join('')
+        : '<div class="px-2 py-1.5 text-xs text-slate-400">Belum ada daerah</div>';
+      const label = document.getElementById('belumAbsenDaerahLabel');
+      if (label) { const n = belumAbsenDaerahTerpilih.size; label.textContent = n === 0 ? 'Semua Daerah' : n === 1 ? [...belumAbsenDaerahTerpilih][0] : n + ' daerah dipilih'; }
+    }
+    function toggleBelumAbsenDaerahPanel(e) {
+      if (e) e.stopPropagation();
+      const panel = document.getElementById('belumAbsenDaerahPanel');
+      if (panel) panel.classList.toggle('hidden');
+    }
+    function onBelumAbsenDaerahCheck(cb) {
+      const d = belumAbsenDaerahOptionsCache[Number(cb.dataset.belumDaerahIdx)];
+      if (d === undefined) return;
+      if (cb.checked) belumAbsenDaerahTerpilih.add(d); else belumAbsenDaerahTerpilih.delete(d);
+      renderBelumAbsen();
+    }
+    function pilihSemuaBelumAbsenDaerah() { belumAbsenDaerahTerpilih = new Set(belumAbsenDaerahOptionsCache); renderBelumAbsen(); }
+    function resetBelumAbsenDaerah() { belumAbsenDaerahTerpilih = new Set(); renderBelumAbsen(); }
+    function toggleDaerahBelumAbsen(btn) {
+      const d = belumAbsenDaerahOptionsCache[Number(btn.dataset.belumDaerahIdx)];
+      if (d === undefined) return;
+      if (belumAbsenDaerahTerpilih.has(d) && belumAbsenDaerahTerpilih.size === 1) belumAbsenDaerahTerpilih = new Set();
+      else belumAbsenDaerahTerpilih = new Set([d]);
+      renderBelumAbsen();
+    }
+    function tampilSemuaBelumDaerah(btn) {
+      const d = belumAbsenHasil && belumAbsenHasil.daerahList[Number(btn.dataset.belumGrupIdx)];
+      if (d) belumAbsenTampilSemua.add(d.daerah);
+      renderBelumAbsen();
+    }
+    function renderBelumAbsen() {
+      const wrap = document.getElementById('belumAbsenList');
+      if (!wrap || role !== 'admin') return;
+      const sessions = attendanceCache.sessions || [];
+      const sel = document.getElementById('belumAbsenSesi');
+      const prev = sel.value;
+      sel.innerHTML = sessions.length
+        ? sessions.map(s => `<option value="${esc(s.sessionId)}">[${esc(labelJenisSesi(s))}] ${esc(s.namaSesi)} (${esc(s.status)})</option>`).join('')
+        : '<option value="">Belum ada sesi</option>';
+      sel.value = sessions.some(s => s.sessionId === prev) ? prev : sesiDefaultBelumAbsen(sessions);
+      const sesi = sessions.find(s => s.sessionId === sel.value) || null;
+      const isReg = !!sesi && labelJenisSesi(sesi) === 'Registrasi Ulang';
+      document.getElementById('belumAbsenJudul').textContent = isReg ? 'Belum Registrasi Ulang per Daerah' : 'Belum Absen per Daerah';
+      if (!sesi) {
+        belumAbsenHasil = null;
+        document.getElementById('belumAbsenRingkasan').innerHTML = '';
+        document.getElementById('belumAbsenInfo').textContent = '';
+        wrap.innerHTML = '<div class="text-slate-400">Belum ada sesi absensi. Buat sesi dulu di CRUD Sesi Absensi.</div>';
+        return;
+      }
+      const hasil = hitungBelumAbsen(adminRows || [], attendanceCache.records || [], sesi.sessionId);
+      belumAbsenHasil = hasil;
+      renderBelumAbsenDaerahOptions(hasil.daerahList.map(g => g.daerah).sort((a, b) => a.localeCompare(b, 'id')));
+      const q = (document.getElementById('belumAbsenSearch').value || '').trim().toLowerCase();
+      const cocok = p => !q || `${p.namaLengkap} ${String(p.kodeUnik || '').padStart(3, '0')} ${p.asalDesa || ''} ${p.asalKelompok || ''}`.toLowerCase().includes(q);
+      const grupTampil = hasil.daerahList
+        .filter(g => !belumAbsenDaerahTerpilih.size || belumAbsenDaerahTerpilih.has(g.daerah))
+        .map(g => ({ ...g, belumCocok: g.belum.filter(cocok) }))
+        .filter(g => g.belumCocok.length);
+      const jumlahTampil = grupTampil.reduce((n, g) => n + g.belumCocok.length, 0);
+      document.getElementById('belumAbsenInfo').textContent =
+        `${isReg ? 'Belum registrasi ulang' : 'Belum absen'}: ${hasil.totalBelum} dari ${hasil.totalPeserta} peserta` +
+        (jumlahTampil !== hasil.totalBelum ? ` • tampil ${jumlahTampil} sesuai filter` : '');
+      document.getElementById('belumAbsenRingkasan').innerHTML = hasil.daerahList.map(g => {
+        const persen = g.total ? Math.round(g.sudah / g.total * 100) : 0;
+        const idx = belumAbsenDaerahOptionsCache.indexOf(g.daerah);
+        const aktif = belumAbsenDaerahTerpilih.size === 1 && belumAbsenDaerahTerpilih.has(g.daerah);
+        return `<button type="button" data-belum-daerah-idx="${idx}" onclick="toggleDaerahBelumAbsen(this)" title="Klik untuk menyaring daerah ini" class="text-left px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold transition ${aktif ? 'bg-amber-600 text-white border-amber-600' : 'bg-white border-slate-200 text-slate-700 hover:border-amber-400'}">${esc(g.daerah)}: <strong>${g.belum.length} belum</strong> dari ${g.total} • ${g.sudah} sudah (${persen}%)</button>`;
+      }).join('');
+      const BATAS = 20;
+      wrap.innerHTML = grupTampil.length ? grupTampil.map(g => {
+        const grupIdx = hasil.daerahList.indexOf(hasil.daerahList.find(x => x.daerah === g.daerah));
+        const penuh = belumAbsenTampilSemua.has(g.daerah) || q;
+        const tampil = penuh ? g.belumCocok : g.belumCocok.slice(0, BATAS);
+        const persen = g.total ? Math.round(g.sudah / g.total * 100) : 0;
+        return `<div>
+          <div class="flex flex-wrap items-center gap-2 mb-1.5">
+            <span class="text-sm font-extrabold text-slate-800">${esc(g.daerah)}</span>
+            <span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-extrabold">${g.belum.length} belum</span>
+            <span class="text-[11px] text-slate-500">dari ${g.total} peserta • ${g.sudah} sudah (${persen}%)</span>
+          </div>
+          <div class="flex flex-wrap gap-1.5">${tampil.map(p => `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-xs font-semibold text-slate-700"><span class="font-mono text-amber-700">${esc(String(p.kodeUnik || '-').padStart(3, '0'))}</span> ${esc(p.namaLengkap)}${(p.asalDesa || p.asalKelompok) ? `<span class="text-slate-400 font-medium">• ${esc([p.asalDesa, p.asalKelompok].filter(v => v && v !== '-').join(' / '))}</span>` : ''}</span>`).join('')}</div>
+          ${!penuh && g.belumCocok.length > BATAS ? `<button type="button" data-belum-grup-idx="${grupIdx}" onclick="tampilSemuaBelumDaerah(this)" class="mt-1.5 text-xs font-bold text-blue-600 hover:underline">Tampilkan semua ${g.belumCocok.length} nama di ${esc(g.daerah)}</button>` : ''}
+        </div>`;
+      }).join('')
+      : `<div class="text-emerald-700 font-semibold">${hasil.totalBelum === 0 ? 'Semua peserta sudah tercatat di sesi ini. 🎉' : 'Tidak ada nama yang cocok dengan filter/pencarian.'}</div>`;
+    }
+    function csvBelumAbsen(hasil, daerahTerpilih, q, namaSesi) {
+      const cocok = p => !q || `${p.namaLengkap} ${String(p.kodeUnik || '').padStart(3, '0')} ${p.asalDesa || ''} ${p.asalKelompok || ''}`.toLowerCase().includes(q);
+      const rows = [['No', 'Kode Unik', 'Nama Lengkap', 'Jenis Kelamin', 'Daerah', 'Desa', 'Kelompok', 'Sesi']];
+      let no = 0;
+      (hasil ? hasil.daerahList : [])
+        .filter(g => !daerahTerpilih.size || daerahTerpilih.has(g.daerah))
+        .forEach(g => g.belum.filter(cocok).forEach(p => {
+          no++;
+          rows.push([no, `="${String(p.kodeUnik || '').padStart(3, '0')}"`, p.namaLengkap || '', p.jenisKelamin || '', g.daerah, p.asalDesa || '', p.asalKelompok || '', namaSesi || '']);
+        }));
+      return rows.map(r => r.map(v => String(v).startsWith('="') ? v : `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+    }
+    function unduhBelumAbsenCSV() {
+      if (role !== 'admin' || !belumAbsenHasil) { alert('Data belum absen belum dimuat.'); return; }
+      const sel = document.getElementById('belumAbsenSesi');
+      const sesi = (attendanceCache.sessions || []).find(s => s.sessionId === sel.value);
+      const q = (document.getElementById('belumAbsenSearch').value || '').trim().toLowerCase();
+      const csv = csvBelumAbsen(belumAbsenHasil, belumAbsenDaerahTerpilih, q, sesi ? sesi.namaSesi : '');
+      if (csv.split('\n').length <= 1) { alert('Tidak ada peserta yang belum sesuai filter, CSV tidak diunduh.'); return; }
+      const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'belum-absen-' + String(sesi ? sesi.namaSesi : 'sesi').toLowerCase().replace(/[^a-z0-9]+/g, '-') + '.csv';
+      a.click();
+      URL.revokeObjectURL(a.href);
     }
 
     function editSesi(sessionId) {
