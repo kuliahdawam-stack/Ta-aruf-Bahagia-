@@ -536,6 +536,7 @@
         <div class="px-5 py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
           <h3 class="text-sm font-bold text-slate-800">Riwayat Absensi (<span id="absenCount">0</span>)</h3>
           <div class="flex items-center gap-2">
+            <button onclick="printAbsenFilterAktifPDF()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5"><i class="fa-solid fa-file-pdf"></i> Unduh PDF (Filter Aktif)</button>
             <button onclick="openAbsenPdfModal()" class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold">PDF Absen (Admin)</button>
             <button onclick="loadAttendance()" class="text-xs font-semibold text-blue-600 hover:underline">Refresh Log</button>
           </div>
@@ -1820,7 +1821,7 @@
       return { rows, sesiLabel, filterDesc };
     }
 
-    function buildRecapAbsenSheetHTML(rows, pageIdx, totalPages, filterDesc, tglCetak, startNo, totalHadir) {
+    function buildRecapAbsenSheetHTML(rows, pageIdx, totalPages, filterDesc, tglCetak, startNo, totalHadir, judul) {
       const bodyRows = rows.length ? rows.map((r, i) => `
         <tr>
           <td style="width:36px;text-align:center;">${startNo + i}</td>
@@ -1838,7 +1839,7 @@
           <div>
             <div class="daftar-title-row">
               <div>
-                <div class="daftar-title">RECAP ABSENSI TA'ARUF BAHAGIA (ADMIN)</div>
+                <div class="daftar-title">${esc(judul || "RECAP ABSENSI TA'ARUF BAHAGIA (ADMIN)")}</div>
                 <div class="daftar-sub">${esc(filterDesc)}</div>
               </div>
               <div class="daftar-meta">
@@ -1887,6 +1888,54 @@
         `<div class="daftar-print-page">${buildRecapAbsenSheetHTML(chunk, idx, chunks.length, filterDesc, tglCetak, idx * perPage + 1, rows.length)}</div>`
       ).join('');
       closeAbsenPdfModal();
+      setTimeout(() => window.print(), 300);
+    }
+
+    // === Unduh PDF absen mengikuti Filter Absensi aktif (admin) ===
+    // Beda dengan Recap Absen di atas yang punya filter sendiri di modal:
+    // yang ini persis memakai Filter Absensi + urutan abjad daerah yang
+    // sedang tampil di Riwayat Absensi.
+    function bacaFilterAbsenAktif() {
+      const val = id => { const el = document.getElementById(id); return el ? el.value : 'ALL'; };
+      return { nama: val('fAbsenNama') === 'ALL' ? '' : val('fAbsenNama'), sesi: val('fAbsenSesi'), jenis: val('fAbsenJenis'), metode: val('fAbsenMetode'), status: val('fAbsenStatus'), gender: val('fAbsenGender'), daerah: absenDaerahTerpilih, desa: val('fAbsenDesa') };
+    }
+    function ringkasanFilterAbsenAktif(f, sessions, urut) {
+      const sesi = (sessions || []).find(x => x.sessionId === f.sesi);
+      const daerahList = f.daerah instanceof Set ? [...f.daerah] : (Array.isArray(f.daerah) ? f.daerah : []);
+      const bagian = [
+        'Nama: ' + ((f.nama || '').trim() ? '"' + f.nama.trim() + '"' : 'Semua Nama'),
+        'Sesi: ' + (sesi ? `[${labelJenisSesi(sesi)}] ${sesi.namaSesi}` : 'Semua Sesi'),
+        'Jenis Sesi: ' + (f.jenis === 'ALL' ? 'Semua Jenis Sesi' : f.jenis),
+        'Metode: ' + (f.metode === 'ALL' ? 'Semua Metode' : f.metode),
+        'Status: ' + (f.status === 'ALL' ? 'Semua Status' : f.status),
+        'Jenis Kelamin: ' + (!f.gender || f.gender === 'ALL' ? 'Semua Jenis Kelamin' : (f.gender === 'Laki-Laki' ? 'Laki-laki' : f.gender)),
+        'Daerah: ' + (daerahList.length ? [...daerahList].sort((a, b) => a.localeCompare(b, 'id')).join(', ') : 'Semua Daerah'),
+        'Desa: ' + (!f.desa || f.desa === 'ALL' ? 'Semua Desa' : f.desa),
+        'Urutan: ' + (urut === 'AZ' ? 'Daerah A–Z' : urut === 'ZA' ? 'Daerah Z–A' : 'Absen Terbaru')
+      ];
+      return 'Filter aktif — ' + bagian.join(' • ');
+    }
+    function getAbsenFilterAktifData() {
+      const f = bacaFilterAbsenAktif();
+      const rows = urutkanAbsenDaerah(filterAbsenRecords(attendanceCache.records || [], f, jenisSesiOfRecord), urutAbsenDaerah)
+        .map(r => Object.assign({}, r, recapAbsenPeserta(r)));
+      return { rows, filterDesc: ringkasanFilterAbsenAktif(f, attendanceCache.sessions || [], urutAbsenDaerah) };
+    }
+    function printAbsenFilterAktifPDF() {
+      if (role !== 'admin') return;
+      const { rows, filterDesc } = getAbsenFilterAktifData();
+      if (!rows.length) return alert('Tidak ada catatan absensi sesuai filter aktif, PDF tidak dibuat. Longgarkan filter dulu lalu coba lagi.');
+      const { perPage, chunks } = recapAbsenChunks(rows);
+      const tglCetak = new Date().toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
+      document.getElementById('dynamicPageStyle').innerHTML = `@page { size: A4 portrait; margin: 8mm; }`;
+      document.getElementById('printArea').innerHTML = chunks.map((chunk, idx) =>
+        `<div class="daftar-print-page">${buildRecapAbsenSheetHTML(chunk, idx, chunks.length, filterDesc, tglCetak, idx * perPage + 1, rows.length, "ABSENSI TA'ARUF BAHAGIA — FILTER AKTIF (ADMIN)")}</div>`
+      ).join('');
+      window.onafterprint = () => {
+        document.getElementById('printArea').innerHTML = '';
+        document.getElementById('dynamicPageStyle').innerHTML = '';
+        window.onafterprint = null;
+      };
       setTimeout(() => window.print(), 300);
     }
 
@@ -2718,8 +2767,7 @@
     }
     function applyAbsenFilters() {
       const records = attendanceCache.records || [];
-      const val = id => { const el = document.getElementById(id); return el ? el.value : 'ALL'; };
-      const f = { nama: val('fAbsenNama') === 'ALL' ? '' : val('fAbsenNama'), sesi: val('fAbsenSesi'), jenis: val('fAbsenJenis'), metode: val('fAbsenMetode'), status: val('fAbsenStatus'), gender: val('fAbsenGender'), daerah: absenDaerahTerpilih, desa: val('fAbsenDesa') };
+      const f = bacaFilterAbsenAktif();
       const rows = urutkanAbsenDaerah(filterAbsenRecords(records, f, jenisSesiOfRecord), urutAbsenDaerah);
       renderUrutAbsenDaerah();
       document.getElementById('absenCount').textContent = rows.length;
