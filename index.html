@@ -526,10 +526,6 @@
             <input id="belumAbsenSearch" oninput="renderBelumAbsen()" type="text" placeholder="Cari nama / kode unik yang belum..." class="text-xs border border-slate-200 rounded-xl px-3 py-2 bg-white min-w-44" />
             <span id="belumAbsenInfo" class="text-xs font-semibold text-slate-600 ml-auto"></span>
           </div>
-          <div class="flex flex-wrap items-center gap-1 mt-2">
-            <span class="text-[11px] font-bold text-slate-500 mr-1">Huruf awal daerah:</span>
-            <span id="belumAbsenHurufDaerah" class="contents"></span>
-          </div>
           <p class="text-[11px] text-slate-500 mt-2">Yang ditampilkan adalah peserta yang <strong>belum ada catatan absensinya di sesi terpilih</strong>, dikelompokkan per daerah. Klik ringkasan daerah untuk menyaring daftarnya.</p>
           <div id="belumAbsenRingkasan" class="flex flex-wrap gap-1.5 mt-2"></div>
         </div>
@@ -567,9 +563,13 @@
             <button onclick="resetAbsenFilters()" class="text-xs font-semibold text-slate-500 hover:text-blue-600 flex items-center gap-1"><i class="fa-solid fa-xmark"></i> Reset Filter</button>
             <span id="absenFilterInfo" class="text-xs text-slate-500 ml-auto"></span>
           </div>
-          <div class="flex flex-wrap items-center gap-1 mt-2">
-            <span class="text-[11px] font-bold text-slate-500 mr-1">Huruf awal daerah:</span>
-            <span id="fAbsenHurufDaerah" class="contents"></span>
+          <div class="mt-3">
+            <p class="text-xs font-semibold text-slate-500 mb-1.5">Urutan Abjad Asal Daerah</p>
+            <div class="flex flex-wrap gap-1.5">
+              <button type="button" id="urutAbsenDefault" onclick="setUrutAbsenDaerah('')" class="px-3 py-1.5 text-xs font-bold rounded-lg border transition">Urutan Absen (terbaru)</button>
+              <button type="button" id="urutAbsenAZ" onclick="setUrutAbsenDaerah('AZ')" class="px-3 py-1.5 text-xs font-bold rounded-lg border transition">Daerah A–Z</button>
+              <button type="button" id="urutAbsenZA" onclick="setUrutAbsenDaerah('ZA')" class="px-3 py-1.5 text-xs font-bold rounded-lg border transition">Daerah Z–A</button>
+            </div>
           </div>
         </div>
         <div class="overflow-x-auto">
@@ -1027,10 +1027,9 @@
     let attendanceCache = { sessions: [], records: [], participants: [] };
     let absenTampilRecords = [];
     let absenDaerahTerpilih = new Set(); // kosong = Semua Daerah (multi-pilih)
-    let absenHurufDaerah = ''; // '' = semua huruf; 'A'-'Z' atau '#' (Lainnya)
+    let urutAbsenDaerah = ''; // '' = urutan absen terbaru; 'AZ'/'ZA' = urutan abjad asal daerah
     let editAbsenRecord = null;
     let belumAbsenDaerahTerpilih = new Set(); // kosong = Semua Daerah
-    let belumAbsenHurufDaerah = ''; // '' = semua huruf
     let belumAbsenDaerahOptionsCache = [];
     let belumAbsenTampilSemua = new Set(); // daerah yang daftarnya dibuka penuh
     let belumAbsenHasil = null;
@@ -2557,36 +2556,35 @@
       renderAbsenDaerahOptions(uniq(records.map(r => r.asalDaerah)));
       fillAbsenDesaOptions();
     }
-    // Filter abjad berdasarkan huruf pertama ASAL DAERAH (bukan nama peserta).
-    // Daerah kosong / berawalan bukan huruf masuk kelompok '#' (Lainnya).
-    function hurufAwalDaerah(daerah) {
-      const c = String(daerah || '').trim().charAt(0).toUpperCase();
-      return (c >= 'A' && c <= 'Z') ? c : '#';
+    // Urutan abjad ASAL DAERAH seperti urutan nama di dashboard:
+    // '' = urutan absen terbaru (default), 'AZ'/'ZA' = daerah A-Z / Z-A.
+    // Dalam daerah yang sama nama peserta diurutkan A-Z agar rapi;
+    // daerah kosong selalu di paling bawah.
+    function urutkanAbsenDaerah(rows, mode) {
+      if (!mode) return rows;
+      const arah = mode === 'ZA' ? -1 : 1;
+      return [...rows].sort((a, b) => {
+        const da = String(a.asalDaerah || '').trim(), db = String(b.asalDaerah || '').trim();
+        if (!da && db) return 1;
+        if (da && !db) return -1;
+        const c = da.localeCompare(db, 'id');
+        if (c) return c * arah;
+        return String(a.namaPeserta || '').localeCompare(String(b.namaPeserta || ''), 'id');
+      });
     }
-    function renderHurufDaerahButtons(containerId, daerahs, hurufAktif, handler) {
-      const el = document.getElementById(containerId); if (!el) return;
-      const ada = new Set((daerahs || []).map(hurufAwalDaerah));
-      const btn = (huruf, label) => {
-        const aktif = hurufAktif === huruf;
-        const tersedia = huruf === '' || ada.has(huruf);
-        return `<button type="button" data-huruf="${huruf}" onclick="${handler}(this)" ${tersedia ? '' : 'disabled'} title="${huruf === '#' ? 'Daerah kosong / berawalan bukan huruf' : huruf ? 'Daerah berawalan huruf ' + huruf : 'Semua huruf daerah'}" class="px-2 py-1 rounded-lg text-[11px] font-extrabold border transition ${aktif ? 'bg-blue-600 text-white border-blue-600' : tersedia ? 'bg-white text-slate-700 border-slate-200 hover:border-blue-400 hover:text-blue-600' : 'bg-slate-50 text-slate-300 border-slate-100 cursor-not-allowed'}">${label}</button>`;
-      };
-      let html = btn('', 'Semua');
-      for (let i = 65; i <= 90; i++) html += btn(String.fromCharCode(i), String.fromCharCode(i));
-      if (ada.has('#')) html += btn('#', '# Lainnya');
-      el.innerHTML = html;
+    function renderUrutAbsenDaerah() {
+      const aktif = 'bg-blue-600 text-white border-blue-600';
+      const pasif = 'bg-white text-slate-600 border-slate-200 hover:bg-blue-50 hover:text-blue-700';
+      const map = { urutAbsenDefault: '', urutAbsenAZ: 'AZ', urutAbsenZA: 'ZA' };
+      Object.keys(map).forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.className = `px-3 py-1.5 text-xs font-bold rounded-lg border transition ${urutAbsenDaerah === map[id] ? aktif : pasif}`;
+      });
     }
-    function pilihHurufAbsenDaerah(btn) {
-      const h = btn.dataset.huruf || '';
-      absenHurufDaerah = (absenHurufDaerah === h) ? '' : h;
-      renderHurufDaerahButtons('fAbsenHurufDaerah', absenDaerahOptionsCache, absenHurufDaerah, 'pilihHurufAbsenDaerah');
-      fillAbsenDesaOptions();
+    function setUrutAbsenDaerah(mode) {
+      urutAbsenDaerah = (urutAbsenDaerah === mode) ? '' : mode;
+      renderUrutAbsenDaerah();
       applyAbsenFilters();
-    }
-    function pilihHurufBelumAbsenDaerah(btn) {
-      const h = btn.dataset.huruf || '';
-      belumAbsenHurufDaerah = (belumAbsenHurufDaerah === h) ? '' : h;
-      renderBelumAbsen();
     }
     function renderAbsenDaerahOptions(daerahs) {
       // Pilihan yang daerahnya sudah tidak ada di data dibuang.
@@ -2596,8 +2594,6 @@
         ? daerahs.map((d, i) => `<label class="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 cursor-pointer text-xs font-semibold text-slate-700"><input type="checkbox" data-daerah-idx="${i}" onchange="onAbsenDaerahCheck(this)" ${absenDaerahTerpilih.has(d) ? 'checked' : ''} class="rounded border-slate-300" /><span>${esc(d)}</span></label>`).join('')
         : '<div class="px-2 py-1.5 text-xs text-slate-400">Belum ada daerah</div>';
       absenDaerahOptionsCache = daerahs;
-      if (absenHurufDaerah && !daerahs.some(d => hurufAwalDaerah(d) === absenHurufDaerah)) absenHurufDaerah = '';
-      renderHurufDaerahButtons('fAbsenHurufDaerah', daerahs, absenHurufDaerah, 'pilihHurufAbsenDaerah');
       updateAbsenDaerahLabel();
     }
     let absenDaerahOptionsCache = [];
@@ -2639,7 +2635,7 @@
       const records = attendanceCache.records || [];
       const el = document.getElementById('fAbsenDesa'); if (!el) return;
       const prev = el.value;
-      const values = [...new Set(records.filter(r => (!absenDaerahTerpilih.size || absenDaerahTerpilih.has(r.asalDaerah)) && (!absenHurufDaerah || hurufAwalDaerah(r.asalDaerah) === absenHurufDaerah)).map(r => r.asalDesa).filter(v => v && v !== '-'))].sort((a, b) => a.localeCompare(b, 'id'));
+      const values = [...new Set(records.filter(r => (!absenDaerahTerpilih.size || absenDaerahTerpilih.has(r.asalDaerah))).map(r => r.asalDesa).filter(v => v && v !== '-'))].sort((a, b) => a.localeCompare(b, 'id'));
       el.innerHTML = `<option value="ALL">Semua Desa</option>` + values.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
       el.value = values.includes(prev) ? prev : 'ALL';
     }
@@ -2658,7 +2654,6 @@
         if (f.gender && f.gender !== 'ALL' && r.jenisKelamin !== f.gender) return false;
         const daerahSet = f.daerah instanceof Set ? f.daerah : (Array.isArray(f.daerah) ? new Set(f.daerah) : null);
         if (daerahSet ? (daerahSet.size && !daerahSet.has(r.asalDaerah)) : (f.daerah && f.daerah !== 'ALL' && r.asalDaerah !== f.daerah)) return false;
-        if (f.hurufDaerah && hurufAwalDaerah(r.asalDaerah) !== f.hurufDaerah) return false;
         if (f.desa && f.desa !== 'ALL' && r.asalDesa !== f.desa) return false;
         if (q && !String(r.namaPeserta || '').toLowerCase().includes(q)) return false;
         return true;
@@ -2724,8 +2719,9 @@
     function applyAbsenFilters() {
       const records = attendanceCache.records || [];
       const val = id => { const el = document.getElementById(id); return el ? el.value : 'ALL'; };
-      const f = { nama: val('fAbsenNama') === 'ALL' ? '' : val('fAbsenNama'), sesi: val('fAbsenSesi'), jenis: val('fAbsenJenis'), metode: val('fAbsenMetode'), status: val('fAbsenStatus'), gender: val('fAbsenGender'), daerah: absenDaerahTerpilih, hurufDaerah: absenHurufDaerah, desa: val('fAbsenDesa') };
-      const rows = filterAbsenRecords(records, f, jenisSesiOfRecord);
+      const f = { nama: val('fAbsenNama') === 'ALL' ? '' : val('fAbsenNama'), sesi: val('fAbsenSesi'), jenis: val('fAbsenJenis'), metode: val('fAbsenMetode'), status: val('fAbsenStatus'), gender: val('fAbsenGender'), daerah: absenDaerahTerpilih, desa: val('fAbsenDesa') };
+      const rows = urutkanAbsenDaerah(filterAbsenRecords(records, f, jenisSesiOfRecord), urutAbsenDaerah);
+      renderUrutAbsenDaerah();
       document.getElementById('absenCount').textContent = rows.length;
       const info = document.getElementById('absenFilterInfo');
       if (info) info.textContent = rows.length + ' dari ' + records.length + ' catatan';
@@ -2733,7 +2729,7 @@
       absenTampilRecords = rows;
       document.getElementById('absenLogBody').innerHTML = rows.length
         ? rows.map((r, idx) => `<tr><td class="p-3 whitespace-nowrap">${esc(r.timestamp)}</td><td class="p-3">${esc(r.namaSesi)}</td><td class="p-3 font-mono">${esc(r.kodePeserta)}</td><td class="p-3 font-semibold">${esc(r.namaPeserta)}</td><td class="p-3">${esc(r.jenisKelamin === 'Laki-Laki' ? 'L' : r.jenisKelamin === 'Perempuan' ? 'P' : (r.jenisKelamin || '-'))}</td><td class="p-3">${esc(r.asalDaerah)}</td><td class="p-3">${esc(r.asalDesa || '-')}</td><td class="p-3">${esc(r.statusRegistrasi || '-')}</td><td class="p-3"><span class="px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-semibold">${esc(r.metode)}</span></td><td class="p-3">${esc(r.admin)}</td><td class="p-3 whitespace-nowrap"><button type="button" data-absen-idx="${idx}" onclick="openEditAbsen(this)" class="px-2 py-1 rounded-lg bg-amber-100 text-amber-900 font-semibold">Edit</button> <button type="button" data-absen-idx="${idx}" onclick="confirmDeleteAbsen(this)" class="px-2 py-1 rounded-lg bg-rose-100 text-rose-800 font-semibold">Hapus</button></td></tr>`).join('')
-        : `<tr><td colspan="11" class="p-6 text-center text-slate-400">${records.length ? (absenHurufDaerah && absenDaerahTerpilih.size && ![...absenDaerahTerpilih].some(d => hurufAwalDaerah(d) === absenHurufDaerah) ? `Tidak ada hasil: huruf daerah "${absenHurufDaerah === '#' ? 'Lainnya' : absenHurufDaerah}" tidak cocok dengan daerah yang dicentang. Longgarkan salah satu filter.` : 'Tidak ada catatan absensi sesuai filter.') : 'Belum ada kehadiran tercatat.'}</td></tr>`;
+        : `<tr><td colspan="11" class="p-6 text-center text-slate-400">${records.length ? 'Tidak ada catatan absensi sesuai filter.' : 'Belum ada kehadiran tercatat.'}</td></tr>`;
       if (typeof charts !== 'undefined' && charts.absen) {
         const bySesi = {};
         rows.forEach(r => { bySesi[r.namaSesi] = (bySesi[r.namaSesi] || 0) + 1; });
@@ -2746,7 +2742,8 @@
     function resetAbsenFilters() {
       ['fAbsenSesi','fAbsenJenis','fAbsenMetode','fAbsenStatus','fAbsenGender','fAbsenDesa'].forEach(id => { const el = document.getElementById(id); if (el) el.value = 'ALL'; });
       absenDaerahTerpilih = new Set();
-      absenHurufDaerah = '';
+      urutAbsenDaerah = '';
+      renderUrutAbsenDaerah();
       renderAbsenDaerahOptions(absenDaerahOptionsCache);
       const q = document.getElementById('fAbsenNama'); if (q) q.value = '';
       fillAbsenDesaOptions();
@@ -2882,8 +2879,6 @@
         : '<div class="px-2 py-1.5 text-xs text-slate-400">Belum ada daerah</div>';
       const label = document.getElementById('belumAbsenDaerahLabel');
       if (label) { const n = belumAbsenDaerahTerpilih.size; label.textContent = n === 0 ? 'Semua Daerah' : n === 1 ? [...belumAbsenDaerahTerpilih][0] : n + ' daerah dipilih'; }
-      if (belumAbsenHurufDaerah && !daerahs.some(d => hurufAwalDaerah(d) === belumAbsenHurufDaerah)) belumAbsenHurufDaerah = '';
-      renderHurufDaerahButtons('belumAbsenHurufDaerah', daerahs, belumAbsenHurufDaerah, 'pilihHurufBelumAbsenDaerah');
     }
     function toggleBelumAbsenDaerahPanel(e) {
       if (e) e.stopPropagation();
@@ -2936,7 +2931,7 @@
       const q = (document.getElementById('belumAbsenSearch').value || '').trim().toLowerCase();
       const cocok = p => !q || `${p.namaLengkap} ${String(p.kodeUnik || '').padStart(3, '0')} ${p.asalDesa || ''} ${p.asalKelompok || ''}`.toLowerCase().includes(q);
       const grupTampil = hasil.daerahList
-        .filter(g => (!belumAbsenDaerahTerpilih.size || belumAbsenDaerahTerpilih.has(g.daerah)) && (!belumAbsenHurufDaerah || hurufAwalDaerah(g.daerah) === belumAbsenHurufDaerah))
+        .filter(g => (!belumAbsenDaerahTerpilih.size || belumAbsenDaerahTerpilih.has(g.daerah)))
         .map(g => ({ ...g, belumCocok: g.belum.filter(cocok) }))
         .filter(g => g.belumCocok.length);
       const jumlahTampil = grupTampil.reduce((n, g) => n + g.belumCocok.length, 0);
@@ -2967,12 +2962,12 @@
       }).join('')
       : `<div class="text-emerald-700 font-semibold">${hasil.totalBelum === 0 ? 'Semua peserta sudah tercatat di sesi ini. 🎉' : 'Tidak ada nama yang cocok dengan filter/pencarian.'}</div>`;
     }
-    function csvBelumAbsen(hasil, daerahTerpilih, q, namaSesi, hurufDaerah) {
+    function csvBelumAbsen(hasil, daerahTerpilih, q, namaSesi) {
       const cocok = p => !q || `${p.namaLengkap} ${String(p.kodeUnik || '').padStart(3, '0')} ${p.asalDesa || ''} ${p.asalKelompok || ''}`.toLowerCase().includes(q);
       const rows = [['No', 'Kode Unik', 'Nama Lengkap', 'Jenis Kelamin', 'Daerah', 'Desa', 'Kelompok', 'Sesi']];
       let no = 0;
       (hasil ? hasil.daerahList : [])
-        .filter(g => (!daerahTerpilih.size || daerahTerpilih.has(g.daerah)) && (!hurufDaerah || hurufAwalDaerah(g.daerah) === hurufDaerah))
+        .filter(g => (!daerahTerpilih.size || daerahTerpilih.has(g.daerah)))
         .forEach(g => g.belum.filter(cocok).forEach(p => {
           no++;
           rows.push([no, `="${String(p.kodeUnik || '').padStart(3, '0')}"`, p.namaLengkap || '', p.jenisKelamin || '', g.daerah, p.asalDesa || '', p.asalKelompok || '', namaSesi || '']);
@@ -2984,7 +2979,7 @@
       const sel = document.getElementById('belumAbsenSesi');
       const sesi = (attendanceCache.sessions || []).find(s => s.sessionId === sel.value);
       const q = (document.getElementById('belumAbsenSearch').value || '').trim().toLowerCase();
-      const csv = csvBelumAbsen(belumAbsenHasil, belumAbsenDaerahTerpilih, q, sesi ? sesi.namaSesi : '', belumAbsenHurufDaerah);
+      const csv = csvBelumAbsen(belumAbsenHasil, belumAbsenDaerahTerpilih, q, sesi ? sesi.namaSesi : '');
       if (csv.split('\n').length <= 1) { alert('Tidak ada peserta yang belum sesuai filter, CSV tidak diunduh.'); return; }
       const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' });
       const a = document.createElement('a');
