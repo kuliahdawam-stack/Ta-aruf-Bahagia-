@@ -4,6 +4,14 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Dashboard Ta'aruf Bahagia</title>
+  <meta name="theme-color" content="#0b4f3a">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Ta'aruf">
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="https://unpkg.com/html5-qrcode"></script>
@@ -3803,6 +3811,54 @@
     }
 
     function esc(s) { return String(s ?? '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m])); }
+  </script>
+
+  <!-- PWA: tombol Install Aplikasi -->
+  <div id="pwaInstallBox" style="position:fixed;right:16px;bottom:16px;z-index:9999;display:none;max-width:320px;">
+    <div id="pwaInstallGuide" style="display:none;background:#fff;border:1px solid #d1d5db;border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.18);padding:14px;margin-bottom:10px;font-size:14px;line-height:1.5;color:#0f172a;">
+      <div style="font-weight:800;color:#0b4f3a;margin-bottom:6px;">Install Aplikasi Ta'aruf Bahagia</div>
+      <div id="pwaGuideAndroid"><b>Android (Chrome):</b> ketuk menu titik tiga &#8942; &rarr; <b>Install aplikasi</b> / <b>Tambahkan ke layar utama</b> &rarr; Install.</div>
+      <div id="pwaGuideIos" style="margin-top:6px;"><b>iPhone (Safari):</b> ketuk tombol <b>Bagikan</b> &rarr; <b>Tambah ke Layar Utama</b> &rarr; <b>Tambah</b>.</div>
+    </div>
+    <button id="pwaInstallBtn" type="button" style="background:#0b4f3a;color:#fff;border:none;border-radius:999px;padding:12px 20px;font-weight:700;box-shadow:0 8px 20px rgba(11,79,58,.35);cursor:pointer;float:right;">&#11015; Install Aplikasi</button>
+  </div>
+  <script>
+    (function () {
+      var standalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+      var box = document.getElementById('pwaInstallBox');
+      var btn = document.getElementById('pwaInstallBtn');
+      var guide = document.getElementById('pwaInstallGuide');
+      var deferredPrompt = null;
+      if (!standalone && box) box.style.display = 'block';
+      var isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+      if (isIos) {
+        var a = document.getElementById('pwaGuideAndroid');
+        var i = document.getElementById('pwaGuideIos');
+        if (a && i && i.parentNode) i.parentNode.insertBefore(i, a);
+      }
+      window.addEventListener('beforeinstallprompt', function (event) {
+        event.preventDefault();
+        deferredPrompt = event;
+        if (!standalone && box) box.style.display = 'block';
+      });
+      window.addEventListener('appinstalled', function () {
+        if (box) box.style.display = 'none';
+        deferredPrompt = null;
+      });
+      if (btn) btn.addEventListener('click', function () {
+        if (deferredPrompt) {
+          deferredPrompt.prompt();
+          deferredPrompt.userChoice.then(function () { deferredPrompt = null; });
+        } else if (guide) {
+          guide.style.display = guide.style.display === 'none' ? 'block' : 'none';
+        }
+      });
+      if ('serviceWorker' in navigator && location.protocol === 'https:') {
+        window.addEventListener('load', function () {
+          navigator.serviceWorker.register('sw.js').catch(function () {});
+        });
+      }
+    })();
   </script>
 </body>
 </html>
